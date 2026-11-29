@@ -11,11 +11,14 @@
 .
 ├── frontend/                 Vue 3 + Vite + TypeScript 前端
 │   ├── src/views/WorkbenchView.vue|tsx  全部模块共享工作台
+│   ├── src/views/SedimentReviewView.vue  剖面批量送审与复核
+│   ├── src/views/ReportEvidenceView.vue  报告证据闸与回查
 │   ├── src/data/modules.ts              18个业务模块配置
 │   ├── src/api/              统一请求封装
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
+│   ├── app/routers/review.py    剖面复核单与报告证据接口
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
 │   ├── app/services/base.py     共享服务骨架
 │   └── app/store.py          内存数据仓库与示例数据
@@ -69,9 +72,39 @@ npm run dev
 | 评价报告 | `assessment_report` | 报告档案 | 报告标题、监测周期、评价海域 |
 | 协作单位 | `cooperation_unit` | 协作档案 | 单位名称、协作内容、协作周期 |
 
+## 沉积物剖面复核与报告证据
+
+沉积物分析不再逐条送审，而是按监测站点把同一剖面的多个深度**批量送审**生成一张剖面复核单，
+相关状态流转集中在 `services/sediment_analysis.py`，报告证据闸在 `services/assessment_report.py`。
+
+领域规则：
+
+- 一张复核单只属于一个站点；跨站点提交时主站点正常建单，其余样品**逐行拦截**并在 `rejected_rows` 标明被拦的是哪一行及原因。
+- 同一站点同时只允许一张未受理的当前复核单；并发/重复送审加锁并入同一张单，不重复生成。
+- 复核单内按取样深度记录明细，同一深度的平行样**每条原值单独保留**；复核结论分「已通过 / 已退回」，退回行带阻塞原因与需要补测的项目。
+- 退回后登记新的补测样品并「补交挂单」，继续走**原复核单**；新明细通过后，旧退回行转为 `superseded` 留痕，原值仍可回查，整单才能受理。
+- 评价报告只能引用「已通过」复核的深度：起草时即可预览可用依据与阻塞依据；草稿可只覆盖部分深度并标注「可继续 / 待整单确认」；正式提交时未通过复核的深度整单拦截，未复核读数不会进入证据列表。
+- 报告提交成功即固化证据快照，之后复核单继续流转不影响已提交/已发布报告；可通过引用关系回查每条证据。
+
+主要接口（固定路径，先于通用 `/api/{module}` 路由注册）：
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/review-sheets/submit` | 选中样品批量送审，返回复核单与逐行拦截信息 |
+| POST | `/api/review-sheets/{id}/decisions` | 录入各深度「通过/退回」结论 |
+| POST | `/api/review-sheets/{id}/resubmit` | 补测样品挂回原复核单 |
+| POST | `/api/review-sheets/{id}/accept` | 全部深度通过后整单受理 |
+| GET | `/api/sediment-profile/{station}` | 按站点查看可用/阻塞深度证据 |
+| POST | `/api/assessment-report/draft` | 发起指定深度的草稿受理 |
+| POST | `/api/assessment-report/{id}/submit` | 证据闸校验后提交报告 |
+| GET | `/api/assessment-report/{id}/evidence` | 回查报告固化的证据快照 |
+
+前端入口：侧边栏「剖面复核」（`/sediment-review`）与「报告证据管理」（`/report-evidence`）。
+
 ## 约定
 
 - 全部模块共享`frontend/src/views/WorkbenchView.vue|tsx`和一套资源路由。
 - 每个模块仍保留独立`backend/app/services/<模块>.py`，用于承载各模块业务逻辑。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+- 剖面复核单是沉积物模块的领域对象，存于 `store.review_sheets`，不计入 18 个业务模块表。

@@ -14,6 +14,13 @@ class Store:
         self._tables: dict[str, list[dict[str, Any]]] = {
             name: [dict(row) for row in rows] for name, rows in SEED_ROWS.items()
         }
+        # 剖面复核单不纳入 18 个业务模块表，单独存储，避免影响模块数与运营概览。
+        self.review_sheets: list[dict[str, Any]] = []
+        self._review_sheet_seq = 0
+
+    def next_review_sheet_id(self) -> int:
+        self._review_sheet_seq += 1
+        return self._review_sheet_seq
 
     def module_names(self) -> list[str]:
         return sorted(self._tables)
